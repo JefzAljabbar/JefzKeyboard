@@ -82,11 +82,17 @@ class SettingsActivity : Activity() {
         status = TextView(this).also { root.addView(it) }
         slider("Kecepatan pointer", "padspeed", 50, 400, 150)
         slider("Kecepatan scroll", "scrollspeed", 50, 400, 150)
+        label("Mode scroll")
+        val modes = listOf(
+            "auto" to "Otomatis (real-time): kolom teks → kursor per baris, halaman → aksi scroll",
+            "caret" to "Selalu kursor per baris",
+            "action" to "Selalu aksi scroll halaman",
+            "gesture" to "Usapan jari saat dilepas (lama)"
+        )
         val rg2 = RadioGroup(this)
-        rg2.addView(RadioButton(this).apply { text = "Seperti geser jari di teks (jalan saat slider dilepas)"; id = 111 })
-        rg2.addView(RadioButton(this).apply { text = "Aksi Aksesibilitas (langsung, hanya komponen scroll)"; id = 112 })
-        rg2.check(if (p.getString("scrollmode", "gesture") == "action") 112 else 111)
-        rg2.setOnCheckedChangeListener { _, id -> p.edit().putString("scrollmode", if (id == 112) "action" else "gesture").apply() }
+        modes.forEachIndexed { i, m -> rg2.addView(RadioButton(this).apply { text = m.second; id = 111 + i }) }
+        rg2.check(111 + maxOf(0, modes.indexOfFirst { it.first == p.getString("scrollmode", "auto") }))
+        rg2.setOnCheckedChangeListener { _, id -> p.edit().putString("scrollmode", modes[id - 111].first).apply() }
         root.addView(rg2)
         sw("Ketuk pad = klik kiri", "taptoclick")
         sw("Arah scroll dibalik", "scrollinv", false)

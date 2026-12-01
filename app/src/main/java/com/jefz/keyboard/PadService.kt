@@ -200,19 +200,29 @@ class PadService : AccessibilityService() {
     }
 
     // ---------------- scroll. dy > 0 = isi bergulir ke bawah (jari mengusap ke atas)
-    private fun scrollMode() = getSharedPreferences("kb", MODE_PRIVATE).getString("scrollmode", "gesture")
+    private var queued = false
 
-    fun scrollBy(dx: Float, dy: Float) {
-        if (scrollMode() == "action") { scrollAction(dx, dy); return }
-        accAx += dx; accAy += dy // dijalankan sebagai satu usapan saat slider dilepas
-    }
+    // langsung (real-time): perintah scroll ke komponen scroll di bawah pointer
+    fun scrollBy(dx: Float, dy: Float) { scrollAction(dx, dy) }
+
+    // mode lama: dikumpulkan lalu dijalankan sebagai satu usapan saat jari dilepas
+    fun scrollQueue(dx: Float, dy: Float) { accAx += dx; accAy += dy; queued = true }
 
     fun scrollEnd() {
-        if (scrollMode() == "action") { accAx = 0f; accAy = 0f; return }
-        flushScroll()
+        if (queued) { queued = false; flushScroll() } else { accAx = 0f; accAy = 0f }
     }
 
-    fun scrollCancel() { accAx = 0f; accAy = 0f }
+    fun scrollCancel() { queued = false; accAx = 0f; accAy = 0f }
+
+    // true bila di bawah pointer ada komponen scroll yang bukan kolom teks; tanpa pointer = false
+    fun containerAtTarget(): Boolean {
+        if (!shown) return false
+        val root = rootInActiveWindow ?: return false
+        val out = arrayOfNulls<AccessibilityNodeInfo>(1)
+        findAt(root, px.toInt(), py.toInt(), out)
+        val n = out[0] ?: return false
+        return !n.isEditable
+    }
 
     private fun clampSafe(v: Float, lo: Float, hi: Float) = if (lo > hi) (lo + hi) / 2 else v.coerceIn(lo, hi)
 

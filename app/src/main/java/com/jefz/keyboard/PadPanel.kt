@@ -46,6 +46,11 @@ class PadPanel(
     private var vOff = 0f
     private var hOff = 0f
 
+    // scroll real-time: route 0 = kursor per baris/karakter, 1 = aksi scroll komponen, 2 = antre (usapan saat lepas)
+    private var route = -1
+    private var sax = 0f
+    private var say = 0f
+
     private fun svc(): PadService? = if (prefs.getString("padmode", "pointer") == "pointer") PadService.instance else null
     private fun scrollK() = 2f * prefs.getInt("scrollspeed", 150) / 100f * (if (prefs.getBoolean("scrollinv", false)) -1f else 1f)
     private fun buzz() { if (prefs.getBoolean("haptic", true)) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) }
@@ -67,6 +72,7 @@ class PadPanel(
             PadService.instance?.scrollCancel()
             if (dragging) PadService.instance?.dragCancel()
             dragging = false; lHeld = false; ptrs.clear(); padPointers = 0; vOff = 0f; hOff = 0f
+            route = -1; sax = 0f; say = 0f
         }
     }
 
@@ -88,12 +94,46 @@ class PadPanel(
         c.drawRoundRect(hs.centerX() - 16 * d + hOff, hs.top + 4 * d, hs.centerX() + 16 * d + hOff, hs.bottom - 4 * d, 8 * d, 8 * d, paint)
         val hint = when {
             prefs.getString("padmode", "pointer") == "pointer" && s == null -> "Aktifkan Layanan Aksesibilitas · sementara mode kursor teks"
-            s != null -> "Geser: pointer · ketuk: klik · 2 jari: klik kanan · slider: geser lalu lepas"
-            else -> "Geser: kursor teks · tahan PILIH: seleksi · slider: " + (if (PadService.instance != null) "geser lalu lepas = scroll" else "pindah kursor")
+            s != null -> "Geser: pointer · ketuk: klik · 2 jari ketuk: klik kanan · 2 jari geser: scroll"
+            else -> "Geser: kursor teks · 2 jari geser: scroll · tahan PILIH: seleksi"
         }
         txt(hint, pad, 11f, 0xFF8A90A5.toInt())
     }
 
+    // ---------------- scroll real-time
+    private fun scrollRoute(ss: PadService?): Int = when (prefs.getString("scrollmode", "auto")) {
+        "caret" -> 0
+        "action" -> if (ss != null) 1 else 0
+        "gesture" -> if (ss != null) 2 else 0
+        else -> if (ss != null && ss.containerAtTarget()) 1 else 0
+    }
+
+    // dx, dy: gerak jari/slider (px). positif = isi bergulir ke bawah/kanan (arah bisa dibalik di pengaturan)
+    private fun feedScroll(dx: Float, dy: Float) {
+        val ss = PadService.instance
+        if (route < 0) route = scrollRoute(ss)
+        val cx = dx * scrollK()
+        val cy = dy * scrollK()
+        when (route) {
+            1 -> ss?.scrollBy(cx, cy)
+            2 -> ss?.scrollQueue(cx, cy)
+            else -> {
+                sax += cx; say += cy
+                val sx = 24 * d; val sy = 36 * d // jarak isi per karakter / per baris
+                while (say >= sy) { say -= sy; onNav(0, 1, false) }
+                while (say <= -sy) { say += sy; onNav(0, -1, false) }
+                while (sax >= sx) { sax -= sx; onNav(1, 0, false) }
+                while (sax <= -sx) { sax += sx; onNav(-1, 0, false) }
+            }
+        }
+    }
+
+    private fun endScroll() {
+        route = -1; sax = 0f; say = 0f
+        PadService.instance?.scrollEnd()
+    }
+
+    // ---------------- sentuhan
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val s = svc()
         when (e.actionMasked) {
@@ -150,7 +190,8 @@ class PadPanel(
             0 -> {
                 p.mv += abs(dx) + abs(dy)
                 if (p.mv > 10 * d) moved = true
-                if (padPointers > 1) return
+                // dua jari di pad = scroll (seperti touchpad laptop); tiap jari menyumbang setengah
+                if (padPointers > 1) { feedScroll(dx * 0.5f, dy * 0.5f); return }
                 if (s != null) {
                     val f = prefs.getInt("padspeed", 150) / 100f * (1f + min(hypot(dx, dy), 30 * d) / (30 * d) * 0.8f)
                     s.move(dx * f, dy * f)
@@ -167,24 +208,12 @@ class PadPanel(
             1 -> {
                 val lim = vs.height() / 2 - 16 * d
                 vOff = (vOff + dy).coerceIn(-lim, lim)
-                val ss = PadService.instance
-                if (ss != null) ss.scrollBy(0f, dy * scrollK()) else {
-                    p.ay += dy
-                    val st = 22 * d
-                    while (p.ay >= st) { p.ay -= st; onNav(0, 1, false) }
-                    while (p.ay <= -st) { p.ay += st; onNav(0, -1, false) }
-                }
+                feedScroll(0f, dy)
             }
             2 -> {
                 val lim = hs.width() / 2 - 16 * d
                 hOff = (hOff + dx).coerceIn(-lim, lim)
-                val ss = PadService.instance
-                if (ss != null) ss.scrollBy(dx * scrollK(), 0f) else {
-                    p.ax += dx
-                    val st = 22 * d
-                    while (p.ax >= st) { p.ax -= st; onNav(1, 0, false) }
-                    while (p.ax <= -st) { p.ax += st; onNav(-1, 0, false) }
-                }
+                feedScroll(dx, 0f)
             }
         }
     }
@@ -197,6 +226,7 @@ class PadPanel(
                 padPointers--
                 if (padPointers <= 0) {
                     padPointers = 0
+                    endScroll()
                     if (dragging && !lHeld) { dragging = false; s?.dragEnd() }
                     else if (!moved && now - gStart < 300 && s != null) {
                         if (twoFinger) { buzz(); s.rightClick() }
@@ -211,8 +241,8 @@ class PadPanel(
                 if (dragging) { dragging = false; s?.dragEnd() } else if (s != null) { buzz(); s.click() }
             }
             4 -> { buzz(); if (s != null) s.rightClick() else onPaste() }
-            1 -> { vOff = 0f; PadService.instance?.scrollEnd() }
-            2 -> { hOff = 0f; PadService.instance?.scrollEnd() }
+            1 -> { vOff = 0f; endScroll() }
+            2 -> { hOff = 0f; endScroll() }
         }
     }
 }
