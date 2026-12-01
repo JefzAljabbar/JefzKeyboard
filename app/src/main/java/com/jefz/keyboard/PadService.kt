@@ -193,7 +193,7 @@ class PadService : AccessibilityService() {
         if (playing) return
         playing = true
         playSteps(listOf(
-            Step(startX, startY, startX, startY, 350),   // tahan dulu (long-press)
+            Step(startX, startY, startX, startY, 650),   // tahan dulu (melewati batas long-press 500 ms)
             Step(startX, startY, px, py, 300),           // lalu seret
             Step(px, py, px, py, 100)                    // tahan sebentar sebelum angkat jari
         )) { playing = false }

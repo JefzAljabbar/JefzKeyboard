@@ -20,7 +20,8 @@ class PadPanel(
     private val prefs: SharedPreferences,
     private val onBack: () -> Unit,
     private val onNav: (Int, Int, Boolean) -> Unit, // arah horizontal, vertikal, seleksi
-    private val onPaste: () -> Unit
+    private val onPaste: () -> Unit,
+    private val onSelectWord: () -> Unit
 ) : View(ctx) {
     private val d = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
@@ -41,6 +42,7 @@ class PadPanel(
     private var twoFinger = false
     private var lastTapUp = 0L
     private var dragging = false
+    private var selecting = false
     private var lHeld = false
     private var lRun: Runnable? = null
     private var vOff = 0f
@@ -71,7 +73,7 @@ class PadPanel(
         if (vis != VISIBLE) {
             PadService.instance?.scrollCancel()
             if (dragging) PadService.instance?.dragCancel()
-            dragging = false; lHeld = false; ptrs.clear(); padPointers = 0; vOff = 0f; hOff = 0f
+            dragging = false; selecting = false; lHeld = false; ptrs.clear(); padPointers = 0; vOff = 0f; hOff = 0f
             route = -1; sax = 0f; say = 0f
         }
     }
@@ -94,8 +96,8 @@ class PadPanel(
         c.drawRoundRect(hs.centerX() - 16 * d + hOff, hs.top + 4 * d, hs.centerX() + 16 * d + hOff, hs.bottom - 4 * d, 8 * d, 8 * d, paint)
         val hint = when {
             prefs.getString("padmode", "pointer") == "pointer" && s == null -> "Aktifkan Layanan Aksesibilitas · sementara mode kursor teks"
-            s != null -> "Geser: pointer · ketuk: klik · 2 jari ketuk: klik kanan · 2 jari geser: scroll"
-            else -> "Geser: kursor teks · 2 jari geser: scroll · tahan PILIH: seleksi"
+            s != null -> "Geser: pointer · ketuk: klik · ketuk 2x + geser: pilih teks · 2 jari: scroll / klik kanan"
+            else -> "Geser: kursor teks · ketuk 2x + geser: pilih teks · 2 jari: scroll"
         }
         txt(hint, pad, 11f, 0xFF8A90A5.toInt())
     }
@@ -166,7 +168,11 @@ class PadPanel(
                 padPointers++
                 if (padPointers == 1) {
                     gStart = now; moved = false; twoFinger = false
-                    if (s != null && now - lastTapUp < 300) { lastTapUp = 0; dragging = true; s.dragStart() }
+                    if (now - lastTapUp < 300) {
+                        // ketuk 2x: pilih kata di kursor (jeda sebentar agar klik pertama sempat memindah kursor)
+                        lastTapUp = 0; selecting = true
+                        hd.postDelayed({ onSelectWord() }, 130)
+                    }
                 } else twoFinger = true
             }
             3 -> {
@@ -192,6 +198,16 @@ class PadPanel(
                 if (p.mv > 10 * d) moved = true
                 // dua jari di pad = scroll (seperti touchpad laptop); tiap jari menyumbang setengah
                 if (padPointers > 1) { feedScroll(dx * 0.5f, dy * 0.5f); return }
+                if (selecting) {
+                    // ketuk 2x + geser: perluas seleksi real-time (pointer diam)
+                    p.ax += dx; p.ay += dy
+                    val sx = 14 * d; val sy = 26 * d
+                    while (p.ax >= sx) { p.ax -= sx; onNav(1, 0, true) }
+                    while (p.ax <= -sx) { p.ax += sx; onNav(-1, 0, true) }
+                    while (p.ay >= sy) { p.ay -= sy; onNav(0, 1, true) }
+                    while (p.ay <= -sy) { p.ay += sy; onNav(0, -1, true) }
+                    return
+                }
                 if (s != null) {
                     val f = prefs.getInt("padspeed", 150) / 100f * (1f + min(hypot(dx, dy), 30 * d) / (30 * d) * 0.8f)
                     s.move(dx * f, dy * f)
@@ -227,10 +243,14 @@ class PadPanel(
                 if (padPointers <= 0) {
                     padPointers = 0
                     endScroll()
-                    if (dragging && !lHeld) { dragging = false; s?.dragEnd() }
-                    else if (!moved && now - gStart < 300 && s != null) {
-                        if (twoFinger) { buzz(); s.rightClick() }
-                        else if (prefs.getBoolean("taptoclick", true)) { buzz(); s.click(); lastTapUp = now }
+                    if (selecting) selecting = false
+                    else if (dragging && !lHeld) { dragging = false; s?.dragEnd() }
+                    else if (!moved && now - gStart < 300) {
+                        if (twoFinger) { if (s != null) { buzz(); s.rightClick() } }
+                        else {
+                            lastTapUp = now
+                            if (s != null && prefs.getBoolean("taptoclick", true)) { buzz(); s.click() }
+                        }
                     }
                 }
             }

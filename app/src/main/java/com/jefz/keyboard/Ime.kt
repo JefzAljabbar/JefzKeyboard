@@ -63,7 +63,7 @@ class Ime : InputMethodService() {
             currentInputConnection?.let { ic -> send(ic, KeyEvent.KEYCODE_DEL) }
         })
         emoji.visibility = View.GONE
-        pad = PadPanel(this, prefs, { showKb() }, { h, vv, sel -> nav(h, vv, sel) }, { currentInputConnection?.performContextMenuAction(android.R.id.paste) })
+        pad = PadPanel(this, prefs, { showKb() }, { h, vv, sel -> nav(h, vv, sel) }, { currentInputConnection?.performContextMenuAction(android.R.id.paste) }, { selectWord() })
         pad.visibility = View.GONE
         clip = ClipPanel(this, prefs, { showKb() }, { commit(it) })
         clip.visibility = View.GONE
@@ -201,6 +201,20 @@ class Ime : InputMethodService() {
         if (dir < 0 && ic.getTextBeforeCursor(1, 0).isNullOrEmpty()) return
         if (dir > 0 && ic.getTextAfterCursor(1, 0).isNullOrEmpty()) return
         send(ic, if (dir > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT)
+    }
+
+    // ketuk 2x di pad = pilih kata di kursor (seperti double-click di laptop)
+    private fun selectWord() {
+        val ic = currentInputConnection ?: return
+        val et = ic.getExtractedText(ExtractedTextRequest().apply { hintMaxChars = 4000 }, 0) ?: return
+        val t = et.text ?: return
+        val caret = et.selectionEnd.coerceIn(0, t.length)
+        fun isW(c: Char) = c.isLetterOrDigit() || c == '_'
+        var a = caret
+        while (a > 0 && isW(t[a - 1])) a--
+        var b = caret
+        while (b < t.length && isW(t[b])) b++
+        if (b > a) ic.setSelection(a + et.startOffset, b + et.startOffset)
     }
 
     private fun nav(h: Int, vv: Int, sel: Boolean) {
